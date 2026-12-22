@@ -69,7 +69,7 @@ function deployed(node: Node) {
  * has been absent -- the first question asked of an offline node. Both are
  * durations, so the badge keeps its shape either way.
  */
-export function Status({ node, short = false }: { node: Node; short?: boolean }) {
+export function Status({ node, short = false, className }: { node: Node; short?: boolean; className?: string }) {
   const down = sinceSeen(node)
   const span = short ? uptimeShort : uptime
   const label = node.online
@@ -81,7 +81,7 @@ export function Status({ node, short = false }: { node: Node; short?: boolean })
     // Muted once it stops reporting: the figures on the page are genuine, merely
     // no longer current.
     <Badge
-      className={cn("tnum shrink-0 gap-1.5 font-normal", !node.online && "text-muted-foreground")}
+      className={cn("tnum shrink-0 gap-1.5 font-normal", !node.online && "text-muted-foreground", className)}
     >
       <span
         className={cn(
@@ -174,7 +174,7 @@ export function NodeCard({ node, onOpen, ping, mode = "auto" }: {
   // from across the page. One that never connected is not an outage.
   const down = !node.online && isDeployed
   const pingState = useCardPing(node.id, ping, isDeployed)
-  const firstProbe = pingState.probes[0]
+  const compactProbes = pingState.probes.slice(0, 3)
   const cpuPct = m ? m.cpu : null
   const memPct = m ? percent(m.mem_used, m.mem_total) : null
   const diskPct = m ? percent(m.disk_used, m.disk_total) : null
@@ -208,34 +208,9 @@ export function NodeCard({ node, onOpen, ping, mode = "auto" }: {
               <h3 className="truncate text-sm font-medium" title={node.name}>{node.name}</h3>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              <Status node={node} short />
-              <Expiry node={node} />
-            </div>
-          </div>
-
-          {isDeployed ? (
-            <>
-              <div className="tnum mt-2 grid grid-cols-3 gap-2 text-xs">
-                <span className="truncate">
-                  <span className="text-muted-foreground">CPU</span>{" "}
-                  <span className="font-medium">{formatPct(cpuPct)}</span>
-                </span>
-                <span className="truncate text-center">
-                  <span className="text-muted-foreground">内存</span>{" "}
-                  <span className="font-medium">{formatPct(memPct)}</span>
-                </span>
-                <span className="truncate text-right">
-                  <span className="text-muted-foreground">硬盘</span>{" "}
-                  <span className="font-medium">{formatPct(diskPct)}</span>
-                </span>
-              </div>
-
-              <div className="tnum mt-1.5 flex items-center justify-between gap-2 text-[11px] leading-tight">
-                <span className="shrink-0 whitespace-nowrap">
-                  <span className="text-muted-foreground">流量</span>{" "}
-                  <span className="font-medium">{formatPct(trafficPct, FOREVER)}</span>
-                </span>
-                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap" title="此刻的网速">
+              <Status node={node} short className="px-1.5 py-0.5 text-[11px]" />
+              {isDeployed && (
+                <span className="tnum inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px]" title="此刻的网速">
                   <span className="inline-flex items-center gap-0.5">
                     <ArrowDown className="size-2.5 shrink-0 text-muted-foreground" />
                     {m ? rate(m.net_rx) : "—"}
@@ -245,24 +220,57 @@ export function NodeCard({ node, onOpen, ping, mode = "auto" }: {
                     {m ? rate(m.net_tx) : "—"}
                   </span>
                 </span>
-                {ping && (firstProbe ? (
-                  <span
-                    className="inline-flex min-w-0 items-baseline justify-end gap-1"
-                    title={`${firstProbe.name} · 近 ${ping.hours} 小时丢包率`}
-                  >
-                    <span className="truncate text-muted-foreground">{firstProbe.name}</span>
-                    <LatencyValue probe={firstProbe} className="shrink-0 whitespace-nowrap text-[11px]" />
-                    <LossValue probe={firstProbe} className="shrink-0 whitespace-nowrap text-[11px]" />
-                  </span>
-                ) : !pingState.data ? (
-                  <span
-                    className="shrink-0 text-muted-foreground"
-                    title={pingState.error ? `延迟读取失败：${pingState.error}` : "正在读取延迟…"}
-                  >
-                    {pingState.error ? "—" : "…"}
-                  </span>
-                ) : null)}
+              )}
+            </div>
+          </div>
+
+          {isDeployed ? (
+            <>
+              <div className="tnum mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] leading-tight">
+                <span className="whitespace-nowrap">
+                  <span className="text-muted-foreground">CPU</span>{" "}
+                  <span className="font-medium">{formatPct(cpuPct)}</span>
+                </span>
+                <span className="whitespace-nowrap">
+                  <span className="text-muted-foreground">内存</span>{" "}
+                  <span className="font-medium">{formatPct(memPct)}</span>
+                </span>
+                <span className="whitespace-nowrap">
+                  <span className="text-muted-foreground">硬盘</span>{" "}
+                  <span className="font-medium">{formatPct(diskPct)}</span>
+                </span>
+                <span className="whitespace-nowrap" title={trafficFoot(node)}>
+                  <span className="text-muted-foreground">流量</span>{" "}
+                  <span className="font-medium">{bytes(monthUsage(node))}</span>
+                </span>
+                <span className="whitespace-nowrap" title="TCP / UDP 连接数">
+                  <span className="text-muted-foreground">连接</span>{" "}
+                  <span className="font-medium">{m ? `${m.tcp}/${m.udp}` : "—"}</span>
+                </span>
               </div>
+
+              {ping && (compactProbes.length > 0 ? (
+                <div className="tnum mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] leading-tight">
+                  {compactProbes.map((probe) => (
+                    <span
+                      key={probe.id}
+                      className="inline-flex min-w-0 items-baseline gap-1 whitespace-nowrap"
+                      title={`${probe.name} · 近 ${ping.hours} 小时丢包率`}
+                    >
+                      <span className="truncate text-muted-foreground">{probe.name}</span>
+                      <LatencyValue probe={probe} className="shrink-0 text-[11px]" />
+                      <LossValue probe={probe} className="shrink-0 text-[11px]" />
+                    </span>
+                  ))}
+                </div>
+              ) : !pingState.data ? (
+                <div
+                  className="mt-1.5 text-[11px] leading-tight text-muted-foreground"
+                  title={pingState.error ? `延迟读取失败：${pingState.error}` : "正在读取延迟…"}
+                >
+                  {pingState.error ? `延迟读取失败：${pingState.error}` : "正在读取延迟…"}
+                </div>
+              ) : null)}
             </>
           ) : (
             <p className="mt-2 text-xs text-muted-foreground">
