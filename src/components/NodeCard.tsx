@@ -7,8 +7,8 @@ import {
 
 import { Badge } from "@/components/ui/badge"
 import { Card } from "@/components/ui/card"
-import { Meter } from "@/components/Meter"
-import { PingPanel, type PingOptions } from "@/components/PingPanel"
+import { formatPct, Meter } from "@/components/Meter"
+import { LatencyValue, LossValue, PingPanel, useCardPing, type PingOptions } from "@/components/PingPanel"
 import type { Node } from "@/lib/api"
 import { bytes, daysUntil, FOREVER, osName, pair, percent, rate, sinceSeen, uptime, uptimeShort } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -151,20 +151,38 @@ function trafficFoot(node: Node) {
 // count to the browser.
 function Expiry({ node }: { node: Node }) {
   const days = node.expires_in !== undefined ? node.expires_in : daysUntil(node.expires_at)
-  if (days === null) return <span className="text-xs text-muted-foreground" title="永不到期">{FOREVER}</span>
+  if (days === null) return <span className="whitespace-nowrap text-xs text-muted-foreground" title="永不到期">{FOREVER}</span>
   const tone = days < 0 ? "text-destructive" : days <= 7 ? "text-warn" : "text-muted-foreground"
   return (
-    <span className={cn("tnum text-xs", tone)}>
+    <span className={cn("tnum whitespace-nowrap text-xs", tone)}>
       {days < 0 ? `已过期 ${-days} 天` : `${days} 天后到期`}
     </span>
   )
 }
 
-export function NodeCard({ node, onOpen, ping }: { node: Node; onOpen: () => void; ping?: PingOptions | null }) {
+export type CardMode = "auto" | "compact" | "full"
+
+export function NodeCard({ node, onOpen, ping, mode = "auto" }: {
+  node: Node
+  onOpen: () => void
+  ping?: PingOptions | null
+  mode?: CardMode
+}) {
   const m = node.metrics
+  const isDeployed = deployed(node)
   // A machine that has reported and stopped gets a red border, so an outage shows
   // from across the page. One that never connected is not an outage.
-  const down = !node.online && deployed(node)
+  const down = !node.online && isDeployed
+  const pingState = useCardPing(node.id, ping, isDeployed)
+  const firstProbe = pingState.probes[0]
+  const cpuPct = m ? m.cpu : null
+  const memPct = m ? percent(m.mem_used, m.mem_total) : null
+  const diskPct = m ? percent(m.disk_used, m.disk_total) : null
+  const trafficPct = node.traffic_limit > 0 ? percent(monthUsage(node), node.traffic_limit) : null
+
+  const showCompact = mode !== "full"
+  const showFull = mode !== "compact"
+  const cardPadding = mode === "compact" ? "px-3 py-2.5" : mode === "full" ? "p-4" : "px-3 py-2.5 min-[601px]:p-4"
 
   return (
     <Card
@@ -174,100 +192,177 @@ export function NodeCard({ node, onOpen, ping }: { node: Node; onOpen: () => voi
       // column and scroll the page sideways. The truncate inside only takes effect
       // once the card is allowed to be narrower.
       className={cn(
-        "min-w-0 cursor-pointer gap-0 p-4 transition-colors hover:border-ring",
+        "min-w-0 cursor-pointer gap-0 transition-colors hover:border-ring",
+        cardPadding,
         down && "border-[color-mix(in_oklab,var(--signal-5)_60%,transparent)]",
       )}
       role="button"
       tabIndex={0}
       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onOpen())}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <Country node={node} />
-            <h3 className="truncate font-medium" title={node.name}>{node.name}</h3>
+      {showCompact && (
+        <div className={mode === "auto" ? "min-w-0 min-[601px]:hidden" : "min-w-0"}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Country node={node} />
+              <h3 className="truncate text-sm font-medium" title={node.name}>{node.name}</h3>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Status node={node} short />
+              <Expiry node={node} />
+            </div>
           </div>
-          <p className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-            {node.os && <OsIcon os={node.os} />}
-            <span className="truncate">
-              {node.os
-                ? [node.virt !== "none" && node.virt, node.arch].filter(Boolean).join(" · ")
-                : "等待首次上报"}
-            </span>
-          </p>
+
+          {isDeployed ? (
+            <>
+              <div className="tnum mt-2 grid grid-cols-3 gap-2 text-xs">
+                <span className="truncate">
+                  <span className="text-muted-foreground">CPU</span>{" "}
+                  <span className="font-medium">{formatPct(cpuPct)}</span>
+                </span>
+                <span className="truncate text-center">
+                  <span className="text-muted-foreground">内存</span>{" "}
+                  <span className="font-medium">{formatPct(memPct)}</span>
+                </span>
+                <span className="truncate text-right">
+                  <span className="text-muted-foreground">硬盘</span>{" "}
+                  <span className="font-medium">{formatPct(diskPct)}</span>
+                </span>
+              </div>
+
+              <div className="tnum mt-1.5 flex items-center justify-between gap-2 text-[11px] leading-tight">
+                <span className="shrink-0 whitespace-nowrap">
+                  <span className="text-muted-foreground">流量</span>{" "}
+                  <span className="font-medium">{formatPct(trafficPct, FOREVER)}</span>
+                </span>
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap" title="此刻的网速">
+                  <span className="inline-flex items-center gap-0.5">
+                    <ArrowDown className="size-2.5 shrink-0 text-muted-foreground" />
+                    {m ? rate(m.net_rx) : "—"}
+                  </span>
+                  <span className="inline-flex items-center gap-0.5">
+                    <ArrowUp className="size-2.5 shrink-0 text-muted-foreground" />
+                    {m ? rate(m.net_tx) : "—"}
+                  </span>
+                </span>
+                {ping && (firstProbe ? (
+                  <span
+                    className="inline-flex min-w-0 items-baseline justify-end gap-1"
+                    title={`${firstProbe.name} · 近 ${ping.hours} 小时丢包率`}
+                  >
+                    <span className="truncate text-muted-foreground">{firstProbe.name}</span>
+                    <LatencyValue probe={firstProbe} className="shrink-0 whitespace-nowrap text-[11px]" />
+                    <LossValue probe={firstProbe} className="shrink-0 whitespace-nowrap text-[11px]" />
+                  </span>
+                ) : !pingState.data ? (
+                  <span
+                    className="shrink-0 text-muted-foreground"
+                    title={pingState.error ? `延迟读取失败：${pingState.error}` : "正在读取延迟…"}
+                  >
+                    {pingState.error ? "—" : "…"}
+                  </span>
+                ) : null)}
+              </div>
+            </>
+          ) : (
+            <p className="mt-2 text-xs text-muted-foreground">
+              还没有接入。在后台生成安装命令并执行一次。
+            </p>
+          )}
         </div>
-        {/* State right, identity left, one line each. */}
-        <div className="flex shrink-0 flex-col items-end gap-1">
-          <Status node={node} short />
-          <Expiry node={node} />
+      )}
+
+      {showFull && (
+        <div className={mode === "auto" ? "hidden min-w-0 min-[601px]:block" : "min-w-0"}>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Country node={node} />
+                <h3 className="truncate font-medium" title={node.name}>{node.name}</h3>
+              </div>
+              <p className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+                {node.os && <OsIcon os={node.os} />}
+                <span className="truncate">
+                  {node.os
+                    ? [node.virt !== "none" && node.virt, node.arch].filter(Boolean).join(" · ")
+                    : "等待首次上报"}
+                </span>
+              </p>
+            </div>
+            {/* State right, identity left, one line each. */}
+            <div className="flex shrink-0 flex-col items-end gap-1">
+              <Status node={node} short />
+              <Expiry node={node} />
+            </div>
+          </div>
+
+          {/* One layout for both states: a disconnected node still knows its
+              cores, memory, disk size and traffic totals, and showing those with
+              the live figures blank beats a stretched card with one line in it. */}
+          {isDeployed ? (
+            <>
+              <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-4">
+                {/* The core count sits under the bar like the other meters' raw
+                    numbers. No load averages: in a container they are the host
+                    machine's, not its own. */}
+                <Meter
+                  label="CPU"
+                  pct={cpuPct}
+                  foot={`${node.cpu_cores} 核`}
+                />
+                <Meter
+                  label="内存"
+                  pct={memPct}
+                  foot={m ? pair(m.mem_used, m.mem_total) : bytes(node.mem_total)}
+                />
+                <Meter
+                  label="硬盘"
+                  pct={diskPct}
+                  foot={m ? pair(m.disk_used, m.disk_total) : bytes(node.disk_total)}
+                />
+                <Meter
+                  label="流量"
+                  pct={trafficPct}
+                  empty={FOREVER}
+                  foot={trafficFoot(node)}
+                />
+              </div>
+
+              {/* Live throughput, one quiet line aligned under the meters' two
+                  columns. The month's usage is on the 流量 bar above. */}
+              <div className="tnum mt-3 grid grid-cols-2 gap-x-4 text-xs" title="此刻的网速">
+                <span className="inline-flex items-center gap-2 truncate">
+                  <span className="inline-flex items-center gap-1">
+                    <ArrowDown className="size-3 text-muted-foreground" />
+                    {m ? rate(m.net_rx) : "—"}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <ArrowUp className="size-3 text-muted-foreground" />
+                    {m ? rate(m.net_tx) : "—"}
+                  </span>
+                </span>
+                <span className="inline-flex items-center justify-end gap-2 truncate">
+                  <span className="inline-flex items-center gap-1" title="TCP 连接数">
+                    <span className="text-muted-foreground">TCP</span>
+                    {m?.tcp ?? "—"}
+                  </span>
+                  <span className="inline-flex items-center gap-1" title="UDP 连接数">
+                    <span className="text-muted-foreground">UDP</span>
+                    {m?.udp ?? "—"}
+                  </span>
+                </span>
+              </div>
+
+              {ping && <PingPanel hours={ping.hours} state={pingState} />}
+            </>
+          ) : (
+            /* Never connected: nothing to plot, so the card stays short rather than
+               padding out to match its neighbours. */
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+              还没有接入。在后台生成安装命令并执行一次。
+            </p>
+          )}
         </div>
-      </div>
-
-      {/* One layout for both states: a disconnected node still knows its
-          cores, memory, disk size and traffic totals, and showing those with
-          the live figures blank beats a stretched card with one line in it. */}
-      {deployed(node) ? (
-        <>
-          <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-4">
-            {/* The core count sits under the bar like the other meters' raw
-                numbers. No load averages: in a container they are the host
-                machine's, not its own. */}
-            <Meter
-              label="CPU"
-              pct={m ? m.cpu : null}
-              foot={`${node.cpu_cores} 核`}
-            />
-            <Meter
-              label="内存"
-              pct={m ? percent(m.mem_used, m.mem_total) : null}
-              foot={m ? pair(m.mem_used, m.mem_total) : bytes(node.mem_total)}
-            />
-            <Meter
-              label="硬盘"
-              pct={m ? percent(m.disk_used, m.disk_total) : null}
-              foot={m ? pair(m.disk_used, m.disk_total) : bytes(node.disk_total)}
-            />
-            <Meter
-              label="流量"
-              pct={node.traffic_limit > 0 ? percent(monthUsage(node), node.traffic_limit) : null}
-              empty={FOREVER}
-              foot={trafficFoot(node)}
-            />
-          </div>
-
-          {/* Live throughput, one quiet line aligned under the meters' two
-              columns. The month's usage is on the 流量 bar above. */}
-          <div className="tnum mt-3 grid grid-cols-2 gap-x-4 text-xs" title="此刻的网速">
-            <span className="inline-flex items-center gap-2 truncate">
-              <span className="inline-flex items-center gap-1">
-                <ArrowDown className="size-3 text-muted-foreground" />
-                {m ? rate(m.net_rx) : "—"}
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <ArrowUp className="size-3 text-muted-foreground" />
-                {m ? rate(m.net_tx) : "—"}
-              </span>
-            </span>
-            <span className="inline-flex items-center justify-end gap-2 truncate">
-              <span className="inline-flex items-center gap-1" title="TCP 连接数">
-                <span className="text-muted-foreground">TCP</span>
-                {m?.tcp ?? "—"}
-              </span>
-              <span className="inline-flex items-center gap-1" title="UDP 连接数">
-                <span className="text-muted-foreground">UDP</span>
-                {m?.udp ?? "—"}
-              </span>
-            </span>
-          </div>
-
-          {ping && <PingPanel node={node} options={ping} />}
-        </>
-      ) : (
-        /* Never connected: nothing to plot, so the card stays short rather than
-           padding out to match its neighbours. */
-        <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-          还没有接入。在后台生成安装命令并执行一次。
-        </p>
       )}
     </Card>
   )

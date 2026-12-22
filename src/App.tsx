@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react"
 import { Moon, Sun, Wrench } from "lucide-react"
 
-import { NodeCard } from "@/components/NodeCard"
+import { NodeCard, type CardMode } from "@/components/NodeCard"
 import type { PingOptions } from "@/components/PingPanel"
 import { Summary } from "@/components/Summary"
 import { Button } from "@/components/ui/button"
@@ -90,13 +90,30 @@ function useNodeRoute() {
     id,
     (next: number | null) => {
       const path = next === null ? "/" : `/node/${next}`
+      const url = `${path}${location.search}`
       // The site name leads to the list from the list as well, and each repeat
       // would otherwise cost one more press of back.
-      if (location.pathname !== path) history.pushState({}, "", path)
+      if (location.pathname !== path) history.pushState({}, "", url)
       setId(next)
       scrollTo(0, 0)
     },
   ] as const
+}
+
+function readCardMode(): CardMode {
+  const mode = new URLSearchParams(location.search).get("mode")?.toLowerCase()
+  if (mode === "compact" || mode === "full") return mode
+  return "auto"
+}
+
+function useCardMode(): CardMode {
+  const [mode, setMode] = useState<CardMode>(readCardMode)
+  useEffect(() => {
+    const sync = () => setMode(readCardMode())
+    addEventListener("popstate", sync)
+    return () => removeEventListener("popstate", sync)
+  }, [])
+  return mode
 }
 
 const DARK_MEDIA = matchMedia("(prefers-color-scheme: dark)")
@@ -166,6 +183,7 @@ export default function App() {
   const [config, setConfig] = useState<Record<string, unknown> | null>(null)
   const { nodes, error, closed } = useNodes()
   const [open, go] = useNodeRoute()
+  const cardMode = useCardMode()
   // The list's group tab, held here so it survives a visit to a node's page.
   const [group, setGroup] = useState<string | null>(null)
 
@@ -260,9 +278,9 @@ export default function App() {
             </p>
           )
         ) : !nodes || !config ? (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          <div className={`grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 ${cardMode === "compact" ? "gap-2" : cardMode === "full" ? "gap-3" : "gap-2 min-[601px]:gap-3"}`}>
             {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-72" />
+              <Skeleton key={i} className={cardMode === "compact" ? "h-24" : cardMode === "full" ? "h-72" : "h-24 min-[601px]:h-72"} />
             ))}
           </div>
         ) : (
@@ -271,6 +289,7 @@ export default function App() {
             group={group}
             summary={config.show_summary === true}
             ping={pingOptions(config)}
+            cardMode={cardMode}
             onGroup={setGroup}
             onOpen={go}
           />
@@ -287,7 +306,7 @@ function pingOptions(v: Record<string, unknown>): PingOptions | null {
 
 // Group tabs appear only once the operator has grouped something, so a hub
 // without groups keeps the page it always had. The summary follows the tab.
-function NodeList({ nodes, group, summary, ping, onGroup, onOpen }: {
+function NodeList({ nodes, group, summary, ping, cardMode, onGroup, onOpen }: {
   nodes: Node[]
   /** null is every node, "" the ungrouped. */
   group: string | null
@@ -295,6 +314,7 @@ function NodeList({ nodes, group, summary, ping, onGroup, onOpen }: {
   summary: boolean
   /** The latency settings, null when the cards show none. */
   ping: PingOptions | null
+  cardMode: CardMode
   onGroup: (group: string | null) => void
   onOpen: (id: number) => void
 }) {
@@ -338,9 +358,9 @@ function NodeList({ nodes, group, summary, ping, onGroup, onOpen }: {
       {nodes.length === 0 ? (
         <p className="py-16 text-center text-sm text-muted-foreground">还没有节点</p>
       ) : (
-        <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className={`grid items-start sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 ${cardMode === "compact" ? "gap-2" : cardMode === "full" ? "gap-3" : "gap-2 min-[601px]:gap-3"}`}>
           {shown.map((n) => (
-            <NodeCard key={n.id} node={n} ping={ping} onOpen={() => onOpen(n.id)} />
+            <NodeCard key={n.id} node={n} ping={ping} mode={cardMode} onOpen={() => onOpen(n.id)} />
           ))}
         </div>
       )}

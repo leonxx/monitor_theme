@@ -2,6 +2,10 @@ import type { ReactNode } from "react"
 
 type Props = { label: ReactNode; pct: number | null; foot?: ReactNode; empty?: ReactNode }
 
+export function formatPct(pct: number | null, empty = "—"): string {
+  return pct === null ? empty : `${pct < 10 ? pct.toFixed(1) : pct.toFixed(0)}%`
+}
+
 /**
  * One metric: name and percentage on top, bar in the middle, raw numbers
  * underneath. Monochrome, since the length of the bar carries the message.
@@ -17,7 +21,7 @@ export function Meter({ label, pct, foot, empty = "—" }: Props) {
       <div className="flex items-baseline justify-between gap-2">
         <span className="truncate text-xs text-muted-foreground">{label}</span>
         <span className="tnum text-xs font-medium">
-          {pct === null ? empty : `${pct < 10 ? pct.toFixed(1) : pct.toFixed(0)}%`}
+          {pct === null ? empty : formatPct(pct)}
         </span>
       </div>
       <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">

@@ -1,13 +1,31 @@
 import { useMemo } from "react"
 
-import type { Node } from "@/lib/api"
 import {
   cardProbes, fmtLoss, fmtMs, latencySignal, lossSignal, parseSelection, signalText, useNodePing,
-  type ProbeStats, type Slot,
+  type PingData, type ProbeStats, type Slot,
 } from "@/lib/ping"
 import { cn } from "@/lib/utils"
 
 export type PingOptions = { tasks: string; hours: number }
+
+export type CardPingState = {
+  data: PingData | null | undefined
+  error: string | undefined
+  probes: ProbeStats[]
+}
+
+export function useCardPing(nodeId: number, options: PingOptions | null | undefined, enabled = true): CardPingState {
+  const hours = options?.hours ?? 1
+  const tasks = options?.tasks ?? ""
+  const active = Boolean(options) && enabled
+  const entry = useNodePing(nodeId, hours, active)
+  const data = entry?.data
+  const probes = useMemo(
+    () => (data && active ? cardProbes(data, parseSelection(tasks), hours) : []),
+    [data, tasks, hours, active],
+  )
+  return { data, error: entry?.error, probes }
+}
 
 const clock = (ts: number) => new Date(ts * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
 
@@ -77,19 +95,13 @@ export function LossValue({ probe, className }: { probe: ProbeStats; className?:
  * latency over a strip of the window, and the window's loss over its own.
  * IPv4 only unless the operator lists probes; the rest is on the node's page.
  */
-export function PingPanel({ node, options }: { node: Node; options: PingOptions }) {
-  const { hours } = options
-  const entry = useNodePing(node.id, hours, true)
-  const data = entry?.data
-  const probes = useMemo(
-    () => (data ? cardProbes(data, parseSelection(options.tasks), hours) : []),
-    [data, options.tasks, hours],
-  )
+export function PingPanel({ hours, state }: { hours: number; state: CardPingState }) {
+  const { data, error, probes } = state
 
   if (!data) {
     return (
       <p className="mt-4 border-t pt-4 text-[11px] text-muted-foreground">
-        {entry?.error ? `延迟读取失败：${entry.error}` : "正在读取延迟…"}
+        {error ? `延迟读取失败：${error}` : "正在读取延迟…"}
       </p>
     )
   }
